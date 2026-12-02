@@ -6,7 +6,8 @@ import { useAuth } from '@/context/AuthContext';
 import { useAttendance } from '@/hooks/useAttendance';
 import { todayDateInput } from '@/lib/attendance';
 import { Order } from '@/types';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AiBusinessIntelligencePanel } from './AiBusinessIntelligencePanel';
 
 export const OwnerDashboardView: React.FC = () => {
   const { orders, stockItems, setActiveTab, setLastCompletedOrder, setShowReceiptModal } = useApp();
@@ -255,16 +256,16 @@ export const OwnerDashboardView: React.FC = () => {
             </button>
           </div>
         </div>
-
-        {/* RIGHT COLUMN: Peringatan Stok & AI Insight (5 Cols) */}
+        {/* RIGHT COLUMN: Peringatan Stok */}
         <div className="lg:col-span-5 space-y-5">
-          
-          {/* Box 1: Peringatan Stok -> Radius 16px, wkm-card-shadow */}
+
+          {/* Box: Peringatan Stok */}
           <div className="bg-white rounded-[16px] p-5 border border-[#F1F1EF] wkm-card-shadow">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-extrabold text-sm md:text-base text-[#242424] font-sans">
                 Peringatan Stok
               </h2>
+
               <button
                 onClick={() => setActiveTab('inventory')}
                 className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] text-[#525252] hover:text-[#242424] text-xs font-bold rounded-[8px] transition-all cursor-pointer"
@@ -282,20 +283,33 @@ export const OwnerDashboardView: React.FC = () => {
                     <th className="py-2 px-3 text-right rounded-r-[8px]">STATUS</th>
                   </tr>
                 </thead>
+
                 <tbody className="divide-y divide-[#F1F1EF]">
                   {stockAlerts.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="py-4 px-3 text-center text-[#737373]">
+                      <td
+                        colSpan={3}
+                        className="py-4 px-3 text-center text-[#737373]"
+                      >
                         Semua stok aman.
                       </td>
                     </tr>
                   )}
+
                   {stockAlerts.map((stk, idx) => (
                     <tr key={idx} className="hover:bg-[#FAFAF9]">
-                      <td className="py-2.5 px-3 font-semibold text-[#242424]">{stk.name}</td>
-                      <td className="py-2.5 px-3 text-[#525252] font-medium">{stk.stock}</td>
+                      <td className="py-2.5 px-3 font-semibold text-[#242424]">
+                        {stk.name}
+                      </td>
+
+                      <td className="py-2.5 px-3 text-[#525252] font-medium">
+                        {stk.stock}
+                      </td>
+
                       <td className="py-2.5 px-3 text-right">
-                        <span className={`px-2 py-0.5 rounded-[20px] text-[9px] font-black uppercase ${stk.statusClass}`}>
+                        <span
+                          className={`px-2 py-0.5 rounded-[20px] text-[9px] font-black uppercase ${stk.statusClass}`}
+                        >
                           {stk.status}
                         </span>
                       </td>
@@ -306,26 +320,13 @@ export const OwnerDashboardView: React.FC = () => {
             </div>
           </div>
 
-          {/* Box 2: AI Ringkasan Harian -> Highlight Background: Cream #FFF7E8, Radius 16px */}
-          <div className="bg-[#FFF7E8] rounded-[16px] p-5 border border-[#FFB21A]/30">
-            <div className="flex items-center gap-1.5 mb-0.5">
-              <span className="text-[#F47C0B] text-xs">★</span>
-              <h3 className="font-extrabold text-xs text-[#F47C0B] uppercase tracking-wider font-sans">
-                AI RINGKASAN HARIAN
-              </h3>
-            </div>
-            <p className="text-[11px] text-[#525252] italic mb-3">
-              &ldquo;Ringkasan operasional hari ini.&rdquo;
-            </p>
-
-            <div className="bg-white rounded-[12px] p-3.5 border border-[#F1F1EF] text-xs text-[#242424] leading-relaxed wkm-card-shadow space-y-2">
-              <p>
-                <strong className="text-[#242424]">AI Insight:</strong> Perkiraan jam sibuk pada <strong className="text-[#F47C0B]">12:00 – 13:30</strong>. Stok Fresh Milk disarankan restock sebelum jam makan siang. Rata-rata waktu penyajian saat ini: <strong>4.2 menit</strong>.
-              </p>
-            </div>
-          </div>
         </div>
       </div>
+
+      {/* AI BUSINESS INTELLIGENCE - KHUSUS OWNER */}
+      {user?.role === 'superadmin' && (
+        <AiBusinessIntelligencePanel />
+      )}
     </div>
   );
 };

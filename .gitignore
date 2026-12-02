@@ -1,3 +1,4 @@
+
 # Dependencies
 node_modules/
 .pnp
@@ -29,7 +30,7 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Environment files (templates like .env.example stay trackable)
+# Environment files and secrets
 .env
 .env.*
 !.env.example
