@@ -67,6 +67,18 @@ export interface Order {
   notes?: string;
 }
 
+// One page of the Riwayat list (GET /api/orders/history). The totals cover every matching order in
+// the database, not just the rows on this page.
+export interface OrderHistoryPage {
+  orders: Order[];
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  totalCount: number;
+  completedCount: number;
+  completedRevenue: number;
+}
+
 export interface StockItem {
   id: string;
   name: string;

@@ -61,7 +61,7 @@ export const InventoryView: React.FC = () => {
   // Kasir only sees the stock; adding, editing and reducing it is the owner's job (the server enforces it too).
   const canEditStock = user?.role === 'superadmin';
   const stockList = stockItems.map(toStockRow);
-  const [searchQuery, setSearchQuery] = useState('');
+  const { globalSearch: searchQuery, setGlobalSearch: setSearchQuery } = useApp();
   const { toastMessage, showToast } = useToast();
 
   // Portal & Modal state

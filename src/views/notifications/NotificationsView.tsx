@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { useApp } from '@/context/AppContext';
+import { PageJump } from '@/components/common/PageJump';
 import { Clock } from 'lucide-react';
 
 export interface NotificationItem {
@@ -100,7 +101,7 @@ const DEFAULT_NOTIFICATIONS: NotificationItem[] = [
 type FilterType = 'all' | 'order' | 'stock' | 'system';
 
 export const NotificationsView: React.FC = () => {
-  const { setActiveTab } = useApp();
+  const { setActiveTab, globalSearch } = useApp();
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const itemsPerPage = 5;
@@ -110,9 +111,11 @@ export const NotificationsView: React.FC = () => {
   const systemCount = DEFAULT_NOTIFICATIONS.filter((n) => n.category === 'system').length;
   const totalCount = DEFAULT_NOTIFICATIONS.length;
 
+  const notifSearch = globalSearch.trim().toLowerCase();
   const filteredNotifications = DEFAULT_NOTIFICATIONS.filter((item) => {
-    if (activeFilter === 'all') return true;
-    return item.category === activeFilter;
+    if (activeFilter !== 'all' && item.category !== activeFilter) return false;
+    if (!notifSearch) return true;
+    return [item.title, item.description, item.boxLabel].some((v) => v.toLowerCase().includes(notifSearch));
   });
 
   const totalPages = Math.ceil(filteredNotifications.length / itemsPerPage) || 1;
@@ -374,6 +377,7 @@ export const NotificationsView: React.FC = () => {
         >
           NEXT
         </button>
+        <PageJump page={currentPage} totalPages={totalPages} onChange={setCurrentPage} />
       </div>
     </div>
   );

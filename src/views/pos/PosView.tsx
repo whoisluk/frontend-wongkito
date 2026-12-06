@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '@/context/AppContext';
 import { MenuItem, MenuCategory, OrderType, PaymentMethod } from '@/types';
 import { formatRupiah, playChime } from '@/utils/format';
@@ -21,6 +21,8 @@ import {
   Check,
   X,
   Edit3,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export const PosView: React.FC = () => {
@@ -45,7 +47,7 @@ export const PosView: React.FC = () => {
   } = useApp();
 
   const [selectedCategory, setSelectedCategory] = useState<MenuCategory>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const { globalSearch: searchQuery, setGlobalSearch: setSearchQuery } = useApp();
   const [selectedNoteItem, setSelectedNoteItem] = useState<{ id: string; name: string; notes: string } | null>(null);
 
   // Payment Modal State
@@ -55,6 +57,34 @@ export const PosView: React.FC = () => {
   const [voucherCode, setVoucherCode] = useState('');
   const [voucherError, setVoucherError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Category chips: scroll arrows appear only when the row overflows on that side.
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+  const updateChipArrows = useCallback(() => {
+    const el = chipsRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+  useEffect(() => {
+    updateChipArrows();
+    const el = chipsRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(updateChipArrows);
+    observer.observe(el);
+    window.addEventListener('resize', updateChipArrows);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateChipArrows);
+    };
+  }, [updateChipArrows]);
+  const scrollChips = (direction: 1 | -1) => {
+    const el = chipsRef.current;
+    if (!el) return;
+    el.scrollBy({ left: direction * Math.max(160, el.clientWidth * 0.6), behavior: 'smooth' });
+  };
 
   // Filter menu
   const filteredMenu = menuItems.filter((item) => {
@@ -176,15 +206,30 @@ export const PosView: React.FC = () => {
           </div>
 
           {/* Category Chips: Radius 20px, 8px spacing */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+          <div className="relative flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => scrollChips(-1)}
+              disabled={!canScrollLeft}
+              aria-label="Geser kategori ke kiri"
+              className="shrink-0 w-7 h-7 rounded-full bg-white border border-[#E5E7EB] text-[#525252] flex items-center justify-center shadow-2xs hover:bg-[#FFF7E8] hover:text-[#F47C0B] hover:border-[#F47C0B]/50 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default disabled:hover:bg-white disabled:hover:text-[#525252] disabled:hover:border-[#E5E7EB]"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div
+              ref={chipsRef}
+              onScroll={updateChipArrows}
+              className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none scroll-smooth"
+            >
             {categories.map((cat) => {
               const active = selectedCategory === cat.id;
               return (
                 <button
                   key={cat.id}
-                  onClick={() => {
+                  onClick={(e) => {
                     setSelectedCategory(cat.id);
                     playChime('click');
+                    e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
                   }}
                   className={`px-3.5 py-1.5 rounded-[20px] text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
                     active
@@ -197,6 +242,16 @@ export const PosView: React.FC = () => {
                 </button>
               );
             })}
+            </div>
+            <button
+              type="button"
+              onClick={() => scrollChips(1)}
+              disabled={!canScrollRight}
+              aria-label="Geser kategori ke kanan"
+              className="shrink-0 w-7 h-7 rounded-full bg-white border border-[#E5E7EB] text-[#525252] flex items-center justify-center shadow-2xs hover:bg-[#FFF7E8] hover:text-[#F47C0B] hover:border-[#F47C0B]/50 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-default disabled:hover:bg-white disabled:hover:text-[#525252] disabled:hover:border-[#E5E7EB]"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
 

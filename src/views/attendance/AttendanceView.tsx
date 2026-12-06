@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, History, LogIn, LogOut, Pencil, X } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { PageJump } from '@/components/common/PageJump';
 import { useAttendance, useAttendanceCorrections, useAttendanceSummary } from '@/hooks/useAttendance';
 import { useToast } from '@/hooks/useToast';
 import { formatDisplayDate, formatDuration, formatTime, STATUS_LABEL, todayDateInput } from '@/lib/attendance';
@@ -482,6 +483,7 @@ export const AttendanceView: React.FC = () => {
               >
                 SELANJUTNYA &raquo;
               </button>
+              <PageJump page={page} totalPages={totalPages} onChange={setCurrentPage} disabled={isLoading} />
             </div>
           </div>
         </div>

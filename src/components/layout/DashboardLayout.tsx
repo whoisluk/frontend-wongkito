@@ -37,12 +37,29 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
     notifications,
     unreadCount,
     markAllNotificationsAsRead,
+    globalSearch,
+    setGlobalSearch,
+    submitGlobalSearch,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showProfileDropdown, setShowProfileDropdown] = useState(false);
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
-  const [searchHeader, setSearchHeader] = useState('');
+
+  // Placeholder per page that has a list to filter right away.
+  const SEARCH_PLACEHOLDER: Partial<Record<DashboardTab, string>> = {
+    pos: 'Cari menu (kopi, pempek, indomie)...',
+    orders: 'Cari order ID / item...',
+    reports: 'Cari order ID / nama customer...',
+    menu: 'Cari menu...',
+    inventory: 'Cari bahan / kategori...',
+    team: 'Cari anggota, peran...',
+    notifications: 'Cari notifikasi...',
+  };
+  // Pages without a list send the search to Pesanan (or Kasir POS if the role has no Pesanan) on Enter.
+  const pageSearchPlaceholder = SEARCH_PLACEHOLDER[activeTab];
+  const searchPlaceholder = pageSearchPlaceholder ?? 'Cari order ID / item... (tekan Enter)';
+  const searchFallbackTab: DashboardTab = canAccessTab(user?.role, 'orders') ? 'orders' : 'pos';
 
   const isOwner = user?.role === 'superadmin';
 
@@ -218,17 +235,35 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
               <MenuIcon className="w-5 h-5" />
             </button>
 
-            {/* Search Input */}
-            <div className="relative w-full">
-              <input
-                type="text"
-                value={searchHeader}
-                onChange={(e) => setSearchHeader(e.target.value)}
-                placeholder={activeTab === 'team' ? 'Cari anggota, peran...' : 'Cari order ID / item...'}
-                className="w-full pl-9 pr-4 py-2 bg-[#F1F1EF] border border-[#F1F1EF] rounded-[20px] text-xs text-[#242424] placeholder:text-[#737373] focus:outline-none focus:bg-white focus:border-[#F47C0B] transition-all"
-              />
-              <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            </div>
+            {/* Search Input: filters the page's list, or opens Pesanan on pages without one */}
+            {(
+              <div className="relative w-full">
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => setGlobalSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !pageSearchPlaceholder) {
+                      e.preventDefault();
+                      submitGlobalSearch(globalSearch, searchFallbackTab);
+                    }
+                  }}
+                  placeholder={searchPlaceholder}
+                  className="w-full pl-9 pr-8 py-2 bg-[#F1F1EF] border border-[#F1F1EF] rounded-[20px] text-xs text-[#242424] placeholder:text-[#737373] focus:outline-none focus:bg-white focus:border-[#F47C0B] transition-all"
+                />
+                <Search className="w-3.5 h-3.5 text-[#737373] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                {globalSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setGlobalSearch('')}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#242424] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right: Date, Notification Bell, Profile */}
@@ -256,9 +291,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
                 className="p-2 rounded-full hover:bg-[#F1F1EF] text-[#525252] relative transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
-                <span className="absolute top-1 right-1 w-3.5 h-3.5 bg-[#F47C0B] text-white text-[8px] font-black rounded-full flex items-center justify-center">
-                  1
-                </span>
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-3.5 h-3.5 px-0.5 bg-[#F47C0B] text-white text-[8px] font-black rounded-full flex items-center justify-center">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
               </button>
 
               {/* Notification Popover */}
@@ -274,6 +311,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
                     </button>
                   </div>
                   <div className="space-y-2">
+                    {notifications.length === 0 && (
+                      <div className="py-4 text-center text-[11px] text-[#737373]">Belum ada notifikasi.</div>
+                    )}
                     {notifications.slice(0, 3).map((n) => (
                       <div key={n.id} className="p-2 bg-[#FAFAF9] rounded-[8px] border border-[#F1F1EF]">
                         <div className="font-bold text-[#242424] text-[11px]">{n.title}</div>

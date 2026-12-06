@@ -59,6 +59,11 @@ interface AppContextType {
   // Navigation
   activeTab: DashboardTab;
   setActiveTab: (tab: DashboardTab) => void;
+  // Text typed in the top search bar. The page's own search box shares it, and it is cleared when the tab changes.
+  globalSearch: string;
+  setGlobalSearch: (value: string) => void;
+  // Opens another tab and keeps the text in its search box (used by the top bar on pages without a list).
+  submitGlobalSearch: (value: string, tab: DashboardTab) => void;
   isOpenStore: boolean;
   setIsOpenStore: (open: boolean) => void;
 
@@ -164,6 +169,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setActiveTab = useCallback(
     (tab: DashboardTab) => router.push(tab === 'overview' ? '/dashboard' : `/${tab}`),
     [router]
+  );
+  const [globalSearch, setGlobalSearch] = useState('');
+  const prevTabRef = useRef<DashboardTab>(activeTab);
+  const pendingSearchRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevTabRef.current !== activeTab) {
+      prevTabRef.current = activeTab;
+      // A search sent from the top bar survives the tab change; anything else is cleared.
+      setGlobalSearch(pendingSearchRef.current ?? '');
+      pendingSearchRef.current = null;
+    }
+  }, [activeTab]);
+  const submitGlobalSearch = useCallback(
+    (value: string, tab: DashboardTab) => {
+      const text = value.trim();
+      if (!text) return;
+      if (tab === activeTab) {
+        setGlobalSearch(text);
+        return;
+      }
+      pendingSearchRef.current = text;
+      setActiveTab(tab);
+    },
+    [activeTab, setActiveTab]
   );
   const [isOpenStore, setIsOpenStore] = useState<boolean>(true);
 
@@ -492,6 +521,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         activeTab,
         setActiveTab,
+        globalSearch,
+        setGlobalSearch,
+        submitGlobalSearch,
         isOpenStore,
         setIsOpenStore,
         isDataLoading,

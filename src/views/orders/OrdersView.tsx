@@ -2,6 +2,7 @@
 
 import { useToast } from '@/hooks/useToast';
 import { useDebounce } from '@/hooks/useDebounce';
+import { PageJump } from '@/components/common/PageJump';
 import React, { useState } from 'react';
 import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
@@ -69,6 +70,9 @@ const STEP: Record<CustomOrderStatus, CustomOrder['step']> = {
   BATAL: 1,
 };
 
+// Rows shown per page on the Pesanan table.
+const ORDERS_PER_PAGE = 10;
+
 const ORDER_TYPE_LABEL: Record<Order['orderType'], CustomOrder['orderType']> = {
   dine_in: 'DINE-IN',
   takeaway: 'TAKE AWAY',
@@ -123,7 +127,7 @@ export const OrdersView: React.FC = () => {
 
   const orderList = orders.map(toCustomOrder);
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const { globalSearch: searchQuery, setGlobalSearch: setSearchQuery } = useApp();
   const [activeFilter, setActiveFilter] = useState<'SEMUA' | 'BARU' | 'DITERIMA' | 'DIPROSES' | 'SIAP' | 'SELESAI'>('SEMUA');
   // Keep only the id, so the detail view follows status changes and background refreshes.
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -156,6 +160,13 @@ export const OrdersView: React.FC = () => {
     return matchesSearch;
   });
 
+
+  // Only one page of rows is drawn at a time, so a long list stays light.
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * ORDERS_PER_PAGE;
+  const pagedOrders = filteredOrders.slice(pageStart, pageStart + ORDERS_PER_PAGE);
 
   const orderNumberOf = (orderId: string) => orderList.find((o) => o.id === orderId)?.orderNumber ?? orderId;
 
@@ -501,7 +512,10 @@ export const OrdersView: React.FC = () => {
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
             placeholder="Cari order ID atau customer..."
             className="w-full pl-9 pr-4 py-2 bg-white border border-[#F1F1EF] rounded-[8px] text-xs text-[#242424] placeholder:text-[#737373] focus:outline-none focus:border-[#F47C0B]"
           />
@@ -515,7 +529,10 @@ export const OrdersView: React.FC = () => {
             return (
               <button
                 key={tab}
-                onClick={() => setActiveFilter(tab)}
+                onClick={() => {
+                  setActiveFilter(tab);
+                  setPage(1);
+                }}
                 className={`px-3 py-1.5 rounded-[8px] text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                   active
                     ? 'bg-[#2563EB] text-white shadow-xs'
@@ -546,7 +563,7 @@ export const OrdersView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F1EF]">
-              {filteredOrders.map((ord) => (
+              {pagedOrders.map((ord) => (
                 <tr key={ord.id} className="hover:bg-[#FAFAF9] transition-colors">
                   {/* ORDER ID */}
                   <td className="py-3.5 px-4 font-mono font-bold text-[#242424]">
@@ -571,7 +588,7 @@ export const OrdersView: React.FC = () => {
 
                   {/* TYPE */}
                   <td className="py-3.5 px-4">
-                    <span className="px-2 py-0.5 bg-stone-100 text-[#525252] border border-stone-200 rounded-[6px] text-[10px] font-bold">
+                    <span className="inline-block whitespace-nowrap px-2 py-0.5 bg-stone-100 text-[#525252] border border-stone-200 rounded-[6px] text-[10px] font-bold">
                       {ord.orderType}
                     </span>
                   </td>
@@ -616,17 +633,29 @@ export const OrdersView: React.FC = () => {
         {/* Footer & Pagination matching photo 1 */}
         <div className="p-4 border-t border-[#F1F1EF] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#737373]">
           <div>
-            Menampilkan baris 1 – {filteredOrders.length} dari total 18 pesanan aktif
+            Menampilkan baris {filteredOrders.length === 0 ? 0 : pageStart + 1} – {pageStart + pagedOrders.length} dari total{' '}
+            {filteredOrders.length.toLocaleString('id-ID')} pesanan
           </div>
 
           <div className="flex items-center gap-3">
-            <button className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] rounded-[8px] font-bold text-[#525252] text-xs">
+            <button
+              onClick={() => setPage(currentPage - 1)}
+              disabled={currentPage <= 1}
+              className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] rounded-[8px] font-bold text-[#525252] text-xs disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+            >
               &lt; SEBELUMNYA
             </button>
-            <span className="font-medium text-[#242424]">Halaman 1 dari 4</span>
-            <button className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] rounded-[8px] font-bold text-[#525252] text-xs">
+            <span className="font-medium text-[#242424]">
+              Halaman {currentPage} dari {totalPages}
+            </span>
+            <button
+              onClick={() => setPage(currentPage + 1)}
+              disabled={currentPage >= totalPages}
+              className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] rounded-[8px] font-bold text-[#525252] text-xs disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+            >
               SELANJUTNYA &gt;
             </button>
+            <PageJump page={currentPage} totalPages={totalPages} onChange={setPage} />
           </div>
         </div>
       </div>

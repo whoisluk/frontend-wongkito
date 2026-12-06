@@ -14,7 +14,7 @@ export const MenuView: React.FC = () => {
   const isOwner = user?.role === 'superadmin';
 
   const [selectedCategory, setSelectedCategory] = useState<MenuCategory>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const { globalSearch: searchQuery, setGlobalSearch: setSearchQuery } = useApp();
 
   // Portal & Modal State
   const [mounted, setMounted] = useState(false);

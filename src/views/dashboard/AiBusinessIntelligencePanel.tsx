@@ -14,6 +14,8 @@ import {
   Minus,
 } from 'lucide-react';
 import { ApiError, api } from '@/utils/api';
+import { PageJump } from '@/components/common/PageJump';
+import { pageButtons } from '@/utils/pagination';
 
 interface DailySalesPoint {
   date: string;
@@ -23,7 +25,48 @@ interface DailySalesPoint {
   estimatedGrossProfit: number;
 }
 
+type TrendDirection = 'no_sales' | 'new_demand' | 'increasing' | 'decreasing' | 'stable';
+
+interface ErrorMetrics {
+  mae: number;
+  mape: number | null;
+  wape: number | null;
+}
+
+// Local statistical forecast from the backend (demand-forecast.service.ts). Absent on older backends.
+interface DemandForecast {
+  meta: {
+    status: 'ready' | 'limited_history' | 'no_history';
+    method: 'weekday_smoothing' | 'moving_average' | null;
+    historyDays: number;
+    historyStart: string | null;
+    historyEnd: string | null;
+    horizonDays: number;
+    forecastStart: string | null;
+    dataSource: 'none' | 'simulated' | 'mixed' | 'real';
+    simulatedSharePercent: number | null;
+    dataNote: string | null;
+  };
+  accuracy: {
+    holdoutDays: number;
+    evaluatedBlocks: number;
+    model: ErrorMetrics;
+    baseline: ErrorMetrics;
+    improvementPercent: number | null;
+    modelSelected: boolean;
+  } | null;
+  totalForecast: number | null;
+  daily: Array<{ date: string; weekday: string; forecastQuantity: number }>;
+  trend: {
+    recentWeekTotal: number;
+    previousWeekTotal: number;
+    changePercent: number | null;
+    direction: TrendDirection;
+  } | null;
+}
+
 interface AiAnalysisResponse {
+  forecast?: DemandForecast | null;
   meta: {
     periodDays: number;
     forecastDays: number;
@@ -101,6 +144,9 @@ const currency = (value: number | null): string => {
   }).format(value);
 };
 
+// The menu forecast table shows this many rows per page; the rest are reached with the pager.
+const MENU_STOCK_PER_PAGE = 10;
+
 const number = (value: number | null, digits = 0): string => {
   if (value === null || !Number.isFinite(value)) return 'Belum tersedia';
   return new Intl.NumberFormat('id-ID', { maximumFractionDigits: digits }).format(value);
@@ -125,6 +171,9 @@ const trendLabel = (direction: AiAnalysisResponse['salesTrend']['direction']): s
     default: return 'Belum ada penjualan pada periode analisis';
   }
 };
+
+const forecastMethodLabel = (method: DemandForecast['meta']['method']): string =>
+  method === 'weekday_smoothing' ? 'Model pola mingguan' : 'Rata-rata 7 hari terakhir';
 
 const menuStockLabel = (status: AiAnalysisResponse['menuStock'][number]['status']): string => {
   switch (status) {
@@ -160,6 +209,7 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [menuStockPage, setMenuStockPage] = useState(1);
 
   const loadAnalysis = useCallback(async () => {
     setLoading(true);
@@ -193,11 +243,42 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
     [analysis]
   );
 
-  const trendIcon = analysis?.salesTrend.direction === 'increasing'
+  // Trend: compare two full weeks when the backend provides it. Each week holds every weekday once,
+  // so a busy Saturday is not mistaken for growth. Older data falls back to the original 4-day vs 3-day comparison.
+  const weeklyTrend = analysis?.forecast?.trend ?? null;
+  const trendView = analysis
+    ? weeklyTrend
+      ? {
+          direction: weeklyTrend.direction,
+          changePercent: weeklyTrend.changePercent,
+          previousAverage: weeklyTrend.previousWeekTotal / 7,
+          recentAverage: weeklyTrend.recentWeekTotal / 7,
+          previousLabel: 'Rata-rata minggu sebelumnya',
+          recentLabel: 'Rata-rata 7 hari terakhir',
+          note: 'Dibandingkan per minggu penuh agar lonjakan akhir pekan tidak terbaca sebagai tren.',
+        }
+      : {
+          direction: analysis.salesTrend.direction,
+          changePercent: analysis.salesTrend.changePercent,
+          previousAverage: analysis.salesTrend.previousAverage,
+          recentAverage: analysis.salesTrend.recentAverage,
+          previousLabel: 'Rata-rata 4 hari awal',
+          recentLabel: 'Rata-rata 3 hari terbaru',
+          note: null as string | null,
+        }
+    : null;
+
+  const trendIcon = trendView?.direction === 'increasing'
     ? <TrendingUp className="w-4 h-4" />
-    : analysis?.salesTrend.direction === 'decreasing'
+    : trendView?.direction === 'decreasing'
       ? <TrendingDown className="w-4 h-4" />
       : <Minus className="w-4 h-4" />;
+
+  // Menu forecast pager. The page is clamped, so a refresh that returns fewer menus never leaves an empty page.
+  const menuStockTotal = analysis?.menuStock.length ?? 0;
+  const menuStockTotalPages = Math.max(1, Math.ceil(menuStockTotal / MENU_STOCK_PER_PAGE));
+  const menuStockCurrentPage = Math.min(menuStockPage, menuStockTotalPages);
+  const menuStockStart = (menuStockCurrentPage - 1) * MENU_STOCK_PER_PAGE;
 
   return (
     <section className="space-y-5" aria-labelledby="ai-business-intelligence-title">
@@ -268,9 +349,9 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
             <div className="rounded-[16px] border border-[#F1F1EF] bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-extrabold text-[#242424]">Tren penjualan harian</h3>
-                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold ${statusClass(analysis.salesTrend.direction)}`}>
+                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold ${statusClass(trendView!.direction)}`}>
                   {trendIcon}
-                  {trendLabel(analysis.salesTrend.direction)}
+                  {trendLabel(trendView!.direction)}
                 </span>
               </div>
               <div className="mt-5 grid grid-cols-7 items-end gap-2" aria-label="Grafik jumlah produk terjual per hari">
@@ -289,19 +370,20 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 border-t border-[#F1F1EF] pt-3 text-xs">
                 <div>
-                  <p className="text-[#737373]">Rata-rata 4 hari awal</p>
-                  <p className="mt-1 font-bold text-[#242424]">{number(analysis.salesTrend.previousAverage, 2)} item/hari</p>
+                  <p className="text-[#737373]">{trendView!.previousLabel}</p>
+                  <p className="mt-1 font-bold text-[#242424]">{number(trendView!.previousAverage, 2)} item/hari</p>
                 </div>
                 <div>
-                  <p className="text-[#737373]">Rata-rata 3 hari terbaru</p>
-                  <p className="mt-1 font-bold text-[#242424]">{number(analysis.salesTrend.recentAverage, 2)} item/hari</p>
+                  <p className="text-[#737373]">{trendView!.recentLabel}</p>
+                  <p className="mt-1 font-bold text-[#242424]">{number(trendView!.recentAverage, 2)} item/hari</p>
                 </div>
                 <div className="col-span-2">
                   <p className="text-[#737373]">Perubahan penjualan</p>
                   <p className="mt-1 font-bold text-[#242424]">
-                    {analysis.salesTrend.changePercent === null ? 'Belum dapat dihitung' : `${number(analysis.salesTrend.changePercent, 2)}%`}
+                    {trendView!.changePercent === null ? 'Belum dapat dihitung' : `${number(trendView!.changePercent, 2)}%`}
                   </p>
                 </div>
+                {trendView!.note && <p className="col-span-2 text-[10px] leading-relaxed text-[#737373]">{trendView!.note}</p>}
               </div>
             </div>
 
@@ -329,6 +411,8 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
             </div>
           </div>
 
+          {analysis.forecast && <ForecastCard forecast={analysis.forecast} />}
+
           <div className="rounded-[16px] border border-[#F1F1EF] bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2">
               <Package className="h-4 w-4 text-[#F47C0B]" />
@@ -350,7 +434,7 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F1EF]">
-                  {analysis.menuStock.map((menu) => (
+                  {analysis.menuStock.slice(menuStockStart, menuStockStart + MENU_STOCK_PER_PAGE).map((menu) => (
                     <tr key={menu.menuId}>
                       <td className="px-3 py-3 font-semibold text-[#242424]">{menu.menuName}</td>
                       <td className="px-3 py-3 text-right">{number(menu.currentStock)} porsi</td>
@@ -366,6 +450,37 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            {/* Pager: same look as the Riwayat page */}
+            <div className="mt-3 flex flex-col items-center justify-between gap-3 border-t border-[#F1F1EF] pt-3 text-xs text-[#525252] sm:flex-row">
+              <span className="text-[11px] font-medium md:text-xs">
+                {menuStockTotal === 0
+                  ? 'Belum ada menu'
+                  : <>Menampilkan menu <strong className="font-bold text-[#242424]">{menuStockStart + 1} – {Math.min(menuStockStart + MENU_STOCK_PER_PAGE, menuStockTotal)}</strong> dari total <strong className="font-bold text-[#242424]">{menuStockTotal}</strong> menu</>}
+              </span>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs">
+                <span className="mr-1 text-[11px] text-[#737373]">Halaman</span>
+                {pageButtons(menuStockCurrentPage, menuStockTotalPages).map((item) =>
+                  typeof item === 'string' ? (
+                    <span key={item} className="px-1 text-[#9CA3AF]">&hellip;</span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setMenuStockPage(item)}
+                      className={`cursor-pointer rounded-[4px] px-2.5 py-1 text-xs font-bold transition-colors ${
+                        menuStockCurrentPage === item
+                          ? 'bg-[#1C1C1E] text-white'
+                          : 'border border-[#D1D5DB] text-[#525252] hover:bg-stone-50'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+                <PageJump page={menuStockCurrentPage} totalPages={menuStockTotalPages} onChange={setMenuStockPage} />
+              </div>
             </div>
           </div>
 
@@ -420,6 +535,123 @@ export const AiBusinessIntelligencePanel: React.FC = () => {
         </div>
       )}
     </section>
+  );
+};
+
+const ForecastCard: React.FC<{ forecast: DemandForecast }> = ({ forecast }) => {
+  const { meta, accuracy, daily, totalForecast } = forecast;
+  const maxQuantity = Math.max(1, ...daily.map((day) => day.forecastQuantity));
+  const isSimulated = meta.dataSource === 'simulated' || meta.dataSource === 'mixed';
+  const hasForecast = meta.status !== 'no_history' && daily.length > 0;
+  const metric = (m: ErrorMetrics): string =>
+    `${number(m.mae, 1)} porsi/hari${m.wape === null ? '' : ` (${number(m.wape, 1)}%)`}`;
+
+  return (
+    <div className="rounded-[16px] border border-[#F1F1EF] bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-[#F47C0B]" />
+            <h3 className="text-sm font-extrabold text-[#242424]">Prediksi permintaan 7 hari ke depan</h3>
+          </div>
+          <p className="mt-1 text-[11px] text-[#737373]">
+            Jumlah porsi yang diperkirakan terjual per hari, dihitung dari seluruh riwayat penjualan.
+          </p>
+        </div>
+        {hasForecast && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isSimulated && (
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-700">
+                Data simulasi
+              </span>
+            )}
+            <span className="rounded-full border border-stone-200 bg-stone-100 px-2 py-1 text-[10px] font-bold text-stone-600">
+              {forecastMethodLabel(meta.method)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {meta.dataNote && (
+        <div className="mt-3 flex items-start gap-2 rounded-[10px] border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-800">
+          <Info className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>{meta.dataNote}</p>
+        </div>
+      )}
+
+      {!hasForecast ? (
+        <EmptyState message="Belum ada riwayat penjualan yang cukup untuk membuat prediksi. Prediksi muncul setelah ada minimal satu minggu transaksi." />
+      ) : (
+        <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <div className="grid grid-cols-7 items-end gap-2" aria-label="Grafik prediksi porsi terjual per hari">
+              {daily.map((day, index) => {
+                const height = day.forecastQuantity === 0 ? 3 : Math.max(8, (day.forecastQuantity / maxQuantity) * 112);
+                return (
+                  <div key={day.date} className="flex min-w-0 flex-col items-center gap-2">
+                    <span className="text-[9px] font-semibold text-[#737373]">{number(day.forecastQuantity)}</span>
+                    <div className="flex h-28 w-full items-end justify-center rounded-t-md bg-[#FFF7E8]">
+                      <div className="w-5/6 rounded-t-md bg-[#F47C0B]" style={{ height: `${height}px` }} />
+                    </div>
+                    <div className="text-center">
+                      <p className="text-[10px] font-bold text-[#242424]">{day.weekday.slice(0, 3)}</p>
+                      <p className="text-[9px] text-[#737373]">{index === 0 ? 'Hari ini' : dateLabel(day.date)}</p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3 rounded-[12px] bg-[#FAFAF8] p-3">
+              <SmallSummary label="Total 7 hari" value={`${number(totalForecast)} porsi`} />
+              <SmallSummary label="Rata-rata per hari" value={`${number((totalForecast ?? 0) / Math.max(1, daily.length), 1)} porsi`} />
+            </div>
+
+            <div className="rounded-[12px] bg-[#FAFAF8] p-3 text-xs">
+              <p className="font-bold text-[#242424]">Uji akurasi</p>
+              {accuracy ? (
+                <>
+                  <p className="mt-1 text-[10px] leading-relaxed text-[#737373]">
+                    Model menebak {accuracy.holdoutDays} hari terakhir tanpa melihat jawabannya, lalu dibandingkan dengan penjualan sebenarnya. Makin kecil angka meleset, makin akurat.
+                  </p>
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#737373]">Model pola mingguan</span>
+                      <span className="font-bold text-[#242424]">{metric(accuracy.model)}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#737373]">Rata-rata 7 hari (lama)</span>
+                      <span className="font-bold text-[#242424]">{metric(accuracy.baseline)}</span>
+                    </div>
+                  </div>
+                  <p className={`mt-2 rounded-[8px] border px-2 py-1.5 text-[10px] font-bold leading-relaxed ${
+                    accuracy.modelSelected
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-700'
+                  }`}>
+                    {accuracy.modelSelected
+                      ? `Model ${number(accuracy.improvementPercent, 0)}% lebih akurat daripada metode lama, jadi dipakai untuk prediksi.`
+                      : 'Model belum lebih akurat daripada metode lama, jadi prediksi memakai rata-rata 7 hari terakhir.'}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-[10px] leading-relaxed text-[#737373]">
+                  Riwayat belum cukup untuk uji akurasi (butuh minimal 6 minggu). Prediksi sementara memakai rata-rata 7 hari terakhir.
+                </p>
+              )}
+            </div>
+
+            {meta.historyStart && meta.historyEnd && (
+              <p className="text-[10px] text-[#737373]">
+                Riwayat dipakai: {number(meta.historyDays)} hari ({dateLabel(meta.historyStart)} – {dateLabel(meta.historyEnd)}).
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 

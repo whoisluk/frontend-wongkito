@@ -4,6 +4,7 @@ import { useToast } from '@/hooks/useToast';
 import React, { useState } from 'react';
 import { AccountStatus, StaffAccount } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useApp } from '@/context/AppContext';
 import { MIN_PASSWORD_LENGTH, validateNewPassword } from '@/lib/password';
 import { sanitizePhoneInput, validatePhone } from '@/lib/phone';
 import { validatePersonName } from '@/lib/name';
@@ -42,6 +43,7 @@ export const TeamView: React.FC = () => {
   const { kasirAccounts: members, nextKasirLoginId, createKasirAccount, updateKasirAccount, resetKasirPassword } =
     useAuth();
 
+  const { globalSearch } = useApp();
   const [filter, setFilter] = useState<'Semua' | AccountStatus>('Semua');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingMember, setEditingMember] = useState<StaffAccount | null>(null);
@@ -62,7 +64,12 @@ export const TeamView: React.FC = () => {
   const activeCount = members.filter((m) => m.status === 'Aktif').length;
   const inactiveCount = members.filter((m) => m.status === 'Nonaktif').length;
 
-  const filteredMembers = members.filter((m) => filter === 'Semua' || m.status === filter);
+  const teamSearch = globalSearch.trim().toLowerCase();
+  const filteredMembers = members.filter((m) => {
+    if (filter !== 'Semua' && m.status !== filter) return false;
+    if (!teamSearch) return true;
+    return [m.name, m.loginId, m.phone, m.shift, m.status].some((v) => v.toLowerCase().includes(teamSearch));
+  });
 
   // Live name warnings, shown as soon as something has been typed.
   const addNameWarning = formData.name ? validatePersonName(formData.name) : null;
@@ -301,7 +308,7 @@ export const TeamView: React.FC = () => {
                         onClick={() => handleResetPassword(member)}
                         className="px-3 py-1 bg-white hover:bg-[#F1F1EF] border border-[#F1F1EF] text-[#525252] hover:text-[#242424] font-bold text-xs rounded-[8px] transition-colors cursor-pointer"
                       >
-                        Reset sandi
+                        Reset password
                       </button>
                     </div>
                   </td>

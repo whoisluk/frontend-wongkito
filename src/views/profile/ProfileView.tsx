@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { playChime } from '@/utils/format';
 import { ROLE_LABEL } from '@/lib/access';
@@ -8,15 +8,21 @@ import { MIN_PASSWORD_LENGTH, validateNewPassword } from '@/lib/password';
 import { PasswordChecklist } from '@/components/common/PasswordChecklist';
 import { FieldWarning, invalidFieldClass } from '@/components/common/FieldWarning';
 import { validatePersonName } from '@/lib/name';
-import { Save, CheckCircle2, KeyRound, AlertTriangle } from 'lucide-react';
+import { AVATAR_ACCEPT, prepareAvatar } from '@/lib/avatar';
+import { Save, CheckCircle2, KeyRound, AlertTriangle, Camera, Trash2, LoaderCircle } from 'lucide-react';
 
 const EMPTY_PASSWORD_FORM = { current: '', next: '', confirm: '' };
 
 export const ProfileView: React.FC = () => {
-  const { user, updateOwnName, changeOwnPassword } = useAuth();
+  const { user, updateOwnName, updateOwnAvatar, changeOwnPassword } = useAuth();
   const [name, setName] = useState(user?.name || '');
   const [saved, setSaved] = useState(false);
   const [profileError, setProfileError] = useState('');
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const avatarMessageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isSavingAvatar, setIsSavingAvatar] = useState(false);
+  const [avatarMessage, setAvatarMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [passwordForm, setPasswordForm] = useState(EMPTY_PASSWORD_FORM);
   const [passwordError, setPasswordError] = useState('');
@@ -41,6 +47,35 @@ export const ProfileView: React.FC = () => {
     setSaved(true);
     playChime('success');
     setTimeout(() => setSaved(false), 3000);
+  };
+
+  const saveAvatar = async (avatar: string | null, successText: string) => {
+    setIsSavingAvatar(true);
+    const res = await updateOwnAvatar(avatar);
+    setIsSavingAvatar(false);
+    if (!res.success) {
+      setAvatarMessage({ type: 'error', text: res.message || 'Gagal menyimpan foto profil.' });
+      return;
+    }
+    setAvatarMessage({ type: 'success', text: successText });
+    playChime('success');
+    // A newer message must not be cleared by the timer of an older one.
+    if (avatarMessageTimer.current) clearTimeout(avatarMessageTimer.current);
+    avatarMessageTimer.current = setTimeout(() => setAvatarMessage(null), 3000);
+  };
+
+  const handleAvatarPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // lets the same file be picked again later
+    if (!file) return;
+    if (avatarMessageTimer.current) clearTimeout(avatarMessageTimer.current);
+    setAvatarMessage(null);
+    try {
+      const avatar = await prepareAvatar(file);
+      await saveAvatar(avatar, 'Foto profil berhasil diperbarui!');
+    } catch (err) {
+      setAvatarMessage({ type: 'error', text: err instanceof Error ? err.message : 'Foto tidak bisa diproses.' });
+    }
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -86,18 +121,70 @@ export const ProfileView: React.FC = () => {
 
       <div className="bg-white rounded-3xl p-6 border border-stone-200 shadow-xs space-y-6">
         <div className="flex items-center gap-4 pb-6 border-b border-stone-100">
-          <img
-            src={user?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
-            alt={user?.name}
-            className="w-16 h-16 rounded-2xl object-cover border border-stone-200 shadow-sm"
-          />
-          <div>
+          <div className="relative shrink-0">
+            <img
+              src={user?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80'}
+              alt={user?.name}
+              className={`w-16 h-16 rounded-2xl object-cover border border-stone-200 shadow-sm ${isSavingAvatar ? 'opacity-50' : ''}`}
+            />
+            {isSavingAvatar && (
+              <span className="absolute inset-0 flex items-center justify-center">
+                <LoaderCircle className="w-5 h-5 animate-spin text-[#F95700]" />
+              </span>
+            )}
+          </div>
+          <div className="min-w-0">
             <h3 className="font-extrabold text-base text-neutral-900">{user?.name}</h3>
             <span className="px-2.5 py-0.5 bg-orange-100 text-[#F95700] text-xs font-bold rounded-lg uppercase tracking-wider">
               {user ? ROLE_LABEL[user.role] : ''}
             </span>
+            <div className="flex flex-wrap items-center gap-2 mt-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isSavingAvatar}
+                className="px-3 py-1.5 bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>{user?.avatar ? 'Ganti Foto' : 'Unggah Foto'}</span>
+              </button>
+              {user?.avatar && (
+                <button
+                  type="button"
+                  onClick={() => void saveAvatar(null, 'Foto profil dihapus.')}
+                  disabled={isSavingAvatar}
+                  className="px-3 py-1.5 text-red-600 hover:bg-red-50 text-[11px] font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus Foto</span>
+                </button>
+              )}
+            </div>
+            <p className="text-[11px] text-stone-400 mt-1.5">JPG, PNG, atau WebP, maksimal 5 MB. Foto dipotong menjadi persegi.</p>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={AVATAR_ACCEPT}
+              onChange={handleAvatarPicked}
+              className="hidden"
+              aria-label="Pilih foto profil"
+            />
           </div>
         </div>
+
+        {avatarMessage?.type === 'success' && (
+          <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-fade-in">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>{avatarMessage.text}</span>
+          </div>
+        )}
+
+        {avatarMessage?.type === 'error' && (
+          <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{avatarMessage.text}</span>
+          </div>
+        )}
 
         {saved && (
           <div className="p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2 animate-fade-in">

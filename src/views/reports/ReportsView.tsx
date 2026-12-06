@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState, useTransition } from 'react';
+import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import { useDebounce } from '@/hooks/useDebounce';
+import { PageJump } from '@/components/common/PageJump';
 import { formatDateTime, formatRupiah } from '@/utils/format';
-import { Order } from '@/types';
+import { Order, OrderHistoryPage } from '@/types';
 import {
   Search,
   Receipt,
@@ -57,32 +60,69 @@ const toHistoryOrder = (order: Order): HistoryOrder => ({
   ...(order.notes ? { notes: order.notes } : {}),
 });
 
-// `orders` is fetched on the server by app/(dashboard)/reports/page.tsx.
-export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
-  const { setShowReceiptModal, setLastCompletedOrder } = useApp();
-  const [searchTerm, setSearchTerm] = useState('');
-  const search = useDebounce(searchTerm).toLowerCase();
-  const [currentPage, setCurrentPage] = useState<number>(1);
+// Shows up to 7 page buttons; long lists collapse to 1 … 4 5 6 … 20.
+const pageButtons = (current: number, total: number): (number | 'gap-left' | 'gap-right')[] => {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages = new Set([1, total, current - 1, current, current + 1]);
+  const sorted = [...pages].filter((n) => n >= 1 && n <= total).sort((x, y) => x - y);
+  const out: (number | 'gap-left' | 'gap-right')[] = [];
+  sorted.forEach((n, i) => {
+    const prev = sorted[i - 1];
+    if (prev !== undefined && n - prev > 1) out.push(i < 3 ? 'gap-left' : 'gap-right');
+    out.push(n);
+  });
+  return out;
+};
+
+// `history` (one page of finished orders + the true totals) is fetched on the server by
+// app/(dashboard)/reports/page.tsx. Page number and search text live in the URL, so changing
+// either one asks the server for the matching page.
+export const ReportsView: React.FC<{ history: OrderHistoryPage; query: string }> = ({ history, query }) => {
+  const router = useRouter();
+  const { setShowReceiptModal, setLastCompletedOrder, globalSearch, setGlobalSearch } = useApp();
+  // The page keeps its own copy (seeded from the URL) and stays in step with the top search bar.
+  const [searchTerm, setSearchTermLocal] = useState(query);
+  const lastGlobalRef = useRef(globalSearch);
+  const setSearchTerm = (value: string) => {
+    lastGlobalRef.current = value;
+    setSearchTermLocal(value);
+    setGlobalSearch(value);
+  };
+  useEffect(() => {
+    if (globalSearch !== lastGlobalRef.current) {
+      lastGlobalRef.current = globalSearch;
+      setSearchTermLocal(globalSearch);
+    }
+  }, [globalSearch]);
+  useEffect(() => {
+    if (query && !globalSearch) {
+      lastGlobalRef.current = query;
+      setGlobalSearch(query);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const debouncedSearch = useDebounce(searchTerm.trim());
+  const [isPending, startTransition] = useTransition();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const [selectedOrder, setSelectedOrder] = useState<HistoryOrder | null>(null);
 
-  const itemsPerPage = 5;
+  const { orders, page: currentPage, totalPages, completedCount, completedRevenue } = history;
+  const displayedOrders = orders.map(toHistoryOrder);
 
-  const historyOrders = orders
-    .filter((o) => o.status === 'completed' || o.status === 'cancelled')
-    .map(toHistoryOrder);
+  const goTo = (page: number, q: string) => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (page > 1) params.set('page', String(page));
+    const qs = params.toString();
+    startTransition(() => router.replace(qs ? `/reports?${qs}` : '/reports'));
+  };
 
-  // Filter based on search term
-  const filteredOrders = historyOrders.filter((order) => {
-    const matchId = order.orderNumber.toLowerCase().includes(search);
-    const matchName = order.customerName.toLowerCase().includes(search);
-    return matchId || matchName;
-  });
-
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / itemsPerPage));
-  const displayedOrders = filteredOrders.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  // A new search always starts from page 1.
+  useEffect(() => {
+    if (debouncedSearch !== query) goTo(1, debouncedSearch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
 
   const handlePrintReceipt = (order: HistoryOrder) => {
     const raw = orders.find((o) => o.id === order.id);
@@ -118,10 +158,7 @@ export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
             <input
               type="text"
               value={searchTerm}
-              onChange={(e) => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
-              }}
+              onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="Cari nomor order ID atau nama customer..."
               className="w-full pl-9 pr-4 py-2 bg-white border border-[#E5E7EB] rounded-[6px] text-xs text-[#242424] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#F47C0B] transition-all"
             />
@@ -132,7 +169,7 @@ export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
 
       {/* Table Container */}
       <div className="bg-white rounded-[10px] border border-[#E5E7EB] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-        <div className="overflow-x-auto">
+        <div className={`overflow-x-auto transition-opacity ${isPending ? 'opacity-60' : ''}`}>
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-[#F5F5F4] border-b border-[#E5E7EB] text-[#525252] text-[10px] md:text-[11px] font-bold uppercase tracking-wider">
@@ -227,11 +264,11 @@ export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
         {/* Left Stats */}
         <div className="flex items-center gap-3 text-[11px] md:text-xs font-medium flex-wrap">
           <span>
-            Total Transaksi Selesai: <strong className="text-[#242424] font-bold">48 Pesanan</strong>
+            Total Transaksi Selesai: <strong className="text-[#242424] font-bold">{completedCount.toLocaleString('id-ID')} Pesanan</strong>
           </span>
           <span className="text-[#D1D5DB]">|</span>
           <span>
-            Total Omzet: <strong className="text-[#242424] font-bold">Rp1.420.000</strong>
+            Total Omzet: <strong className="text-[#242424] font-bold">{formatRupiah(completedRevenue).replace(',00', '')}</strong>
           </span>
         </div>
 
@@ -239,24 +276,32 @@ export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
         <div className="flex items-center gap-1.5 text-xs">
           <span className="text-[#737373] mr-1 text-[11px]">Halaman</span>
 
-          {[1, 2, 3].map((pageNum) => (
-            <button
-              key={pageNum}
-              onClick={() => setCurrentPage(pageNum)}
-              className={`px-2.5 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
-                currentPage === pageNum
-                  ? 'bg-[#1C1C1E] text-white'
-                  : 'border border-[#D1D5DB] text-[#525252] hover:bg-stone-50'
-              }`}
-            >
-              {pageNum}
-            </button>
-          ))}
+          {pageButtons(currentPage, totalPages).map((item) =>
+            typeof item === 'string' ? (
+              <span key={item} className="px-1 text-[#9CA3AF]">
+                &hellip;
+              </span>
+            ) : (
+              <button
+                key={item}
+                onClick={() => goTo(item, query)}
+                disabled={isPending}
+                className={`px-2.5 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
+                  currentPage === item
+                    ? 'bg-[#1C1C1E] text-white'
+                    : 'border border-[#D1D5DB] text-[#525252] hover:bg-stone-50'
+                }`}
+              >
+                {item}
+              </button>
+            )
+          )}
+          <PageJump page={currentPage} totalPages={totalPages} onChange={(p) => goTo(p, query)} disabled={isPending} />
         </div>
       </div>
 
       {/* ORDER DETAIL MODAL */}
-      {selectedOrder && (
+      {mounted && selectedOrder && createPortal(
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-fade-in">
           <div className="bg-white rounded-[16px] max-w-md w-full p-5 md:p-6 shadow-xl border border-[#E5E7EB] space-y-4">
             {/* Modal Header */}
@@ -361,7 +406,8 @@ export const ReportsView: React.FC<{ orders: Order[] }> = ({ orders }) => {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

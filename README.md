@@ -1,3 +1,5 @@
+## Riwayat Perubahan
+- [Perbaikan search bar dan filter kategori](CHANGES_SEARCH_FILTER.md)
 # Warkop Wong Kito — Web Dashboard
 
 ## Project Overview

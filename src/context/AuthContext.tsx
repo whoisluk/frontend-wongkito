@@ -24,6 +24,8 @@ interface AuthContextType {
   logout: () => Promise<void>;
   changeOwnPassword: (currentPassword: string, newPassword: string) => Promise<AuthResult>;
   updateOwnName: (name: string) => Promise<AuthResult>;
+  // `null` removes the photo. The photo is a small square JPEG data URL (see lib/avatar.ts).
+  updateOwnAvatar: (avatar: string | null) => Promise<AuthResult>;
   // Owner-only account management (the server rejects these for any other role).
   kasirAccounts: StaffAccount[];
   nextKasirLoginId: string;
@@ -130,6 +132,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const updateOwnAvatar = async (avatar: string | null): Promise<AuthResult> => {
+    try {
+      const { user } = await api<{ user: User }>('/api/auth/me/avatar', { method: 'PATCH', body: { avatar } }).catch(
+        handleError
+      );
+      setUser(user);
+      return { success: true };
+    } catch (err) {
+      return toResult(err);
+    }
+  };
+
   // Preview only; the server assigns the real ID when the account is created.
   const nextKasirLoginId = useMemo(
     () =>
@@ -175,6 +189,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         logout,
         changeOwnPassword,
         updateOwnName,
+        updateOwnAvatar,
         kasirAccounts: isOwner ? kasirAccounts : [],
         nextKasirLoginId,
         createKasirAccount,
