@@ -4,6 +4,7 @@ import { useToast } from '@/hooks/useToast';
 import { useDebounce } from '@/hooks/useDebounce';
 import { PageJump } from '@/components/common/PageJump';
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { formatDateTime, formatRupiah, playChime } from '@/utils/format';
@@ -40,7 +41,7 @@ interface CustomOrder {
   orderType: 'TAKE AWAY' | 'DINE-IN' | 'DELIVERY';
   total: number;
   subtotal: number;
-  paymentMethod: 'QRIS' | 'Tunai' | 'Transfer' | 'Debit';
+  paymentMethod: 'QRIS' | 'QRIS Demo' | 'Tunai' | 'Transfer' | 'Debit';
   paymentStatus: 'Paid' | 'Unpaid';
   status: CustomOrderStatus;
   orderTime: string;
@@ -82,6 +83,7 @@ const ORDER_TYPE_LABEL: Record<Order['orderType'], CustomOrder['orderType']> = {
 const PAYMENT_LABEL: Record<Order['paymentMethod'], CustomOrder['paymentMethod']> = {
   cash: 'Tunai',
   qris: 'QRIS',
+  qris_demo: 'QRIS Demo',
   transfer: 'Transfer',
   debit: 'Debit',
 };
@@ -133,6 +135,11 @@ export const OrdersView: React.FC = () => {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const selectedOrder = orderList.find((o) => o.id === selectedOrderId) ?? null;
   const setSelectedOrder = (ord: CustomOrder | null) => setSelectedOrderId(ord?.id ?? null);
+  const [completedOrderModal, setCompletedOrderModal] = useState<{
+    orderNumber: string;
+    customerName: string;
+    total: number;
+  } | null>(null);
   const { toastMessage, showToast } = useToast();
 
   const countStatus = (status: CustomOrderStatus) => orderList.filter((o) => o.status === status).length;
@@ -172,9 +179,87 @@ export const OrdersView: React.FC = () => {
 
   // The step comes from the status, so the second argument is only kept for the existing call sites.
   const handleUpdateStatus = async (orderId: string, newStatus: CustomOrderStatus, _nextStep: 1 | 2 | 3 | 4) => {
+    const targetOrder = orderList.find((o) => o.id === orderId);
     if (!(await updateOrderStatus(orderId, STATUS_FROM_LABEL[newStatus]))) return;
     playChime('success');
+    if (newStatus === 'SELESAI' && targetOrder) {
+      setCompletedOrderModal({
+        orderNumber: targetOrder.orderNumber,
+        customerName: targetOrder.customerName,
+        total: targetOrder.total,
+      });
+      return;
+    }
     showToast(`Status pesanan ${orderNumberOf(orderId)} berhasil diperbarui menjadi "${newStatus}"!`);
+  };
+
+  const renderCompletedOrderModal = () => {
+    if (!completedOrderModal || typeof document === 'undefined') return null;
+    return createPortal(
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4 animate-fade-in"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="order-completed-modal-title"
+      >
+        <div className="w-full max-w-md bg-white rounded-2xl border border-[#E5E7EB] shadow-2xl overflow-hidden">
+          <div className="h-1.5 w-full bg-gradient-to-r from-[#F47C0B] via-[#FB923C] to-emerald-500" />
+          <div className="p-6 text-center space-y-4">
+            <div className="mx-auto w-20 h-20 rounded-full bg-emerald-50 border-4 border-emerald-100 flex items-center justify-center">
+              <CheckCircle2 className="w-11 h-11 text-emerald-600" strokeWidth={2.2} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h2
+                id="order-completed-modal-title"
+                className="text-lg font-black text-[#242424] tracking-tight"
+              >
+                Pesanan Berhasil Diselesaikan!
+              </h2>
+              <p className="text-xs text-[#525252] leading-relaxed">
+                Pesanan telah selesai diproses dan pelanggan sudah mendapatkan pemberitahuan.
+              </p>
+            </div>
+
+            <div className="bg-[#FAFAF9] border border-[#E5E7EB] rounded-xl p-4 text-left space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#737373] font-medium">Nomor Pesanan</span>
+                <span className="font-bold text-[#F47C0B]">{completedOrderModal.orderNumber}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#737373] font-medium">Nama Pelanggan</span>
+                <span className="font-semibold text-[#242424]">{completedOrderModal.customerName}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#737373] font-medium">Total Pembayaran</span>
+                <span className="font-bold text-[#242424]">
+                  {formatRupiah(completedOrderModal.total).replace(',00', '')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E5E7EB]">
+                <span className="text-[#737373] font-medium">Status</span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[11px]">
+                  <Check className="w-3 h-3" />
+                  Selesai
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCompletedOrderModal(null);
+                setSelectedOrder(null);
+              }}
+              className="w-full py-3 px-4 bg-[#F47C0B] hover:bg-[#DC6E08] text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"
+            >
+              Kembali ke Daftar Pesanan
+            </button>
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
   };
 
   const handleCancelOrder = async (orderId: string) => {
@@ -437,7 +522,7 @@ export const OrdersView: React.FC = () => {
                 >
                   Selesaikan Pesanan
                 </button>
-              ) : selectedOrder.status === 'BARU' ? (
+              ) : selectedOrder.status === 'BARU' || selectedOrder.status === 'DITERIMA' ? (
                 <button
                   onClick={() => handleUpdateStatus(selectedOrder.id, 'DIPROSES', 2)}
                   className="w-full py-3 wkm-gradient-bg hover:opacity-95 text-white font-bold rounded-[8px] shadow-xs cursor-pointer text-xs"
@@ -469,6 +554,7 @@ export const OrdersView: React.FC = () => {
 
           </div>
         </div>
+        {renderCompletedOrderModal()}
       </div>
     );
   }
@@ -659,6 +745,7 @@ export const OrdersView: React.FC = () => {
           </div>
         </div>
       </div>
+      {renderCompletedOrderModal()}
     </div>
   );
 };

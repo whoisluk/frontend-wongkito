@@ -44,7 +44,7 @@ export interface CartItem {
 
 export type OrderStatus = 'pending' | 'accepted' | 'processing' | 'ready' | 'completed' | 'cancelled';
 export type OrderType = 'dine_in' | 'takeaway' | 'delivery';
-export type PaymentMethod = 'cash' | 'qris' | 'transfer' | 'debit';
+export type PaymentMethod = 'cash' | 'qris' | 'qris_demo' | 'transfer' | 'debit';
 
 export interface Order {
   id: string;

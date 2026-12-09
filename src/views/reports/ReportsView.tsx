@@ -42,6 +42,7 @@ export interface HistoryOrder {
 const PAYMENT_LABEL: Record<Order['paymentMethod'], string> = {
   cash: 'Tunai',
   qris: 'QRIS',
+  qris_demo: 'QRIS Demo',
   transfer: 'Transfer',
   debit: 'Debit',
 };

@@ -47,7 +47,7 @@ export const OverviewView: React.FC = () => {
 
   // Payment Breakdown
   const paymentBreakdown = [
-    { name: 'QRIS', value: orders.filter((o) => o.paymentMethod === 'qris').length || 2, color: '#F95700' },
+    { name: 'QRIS', value: orders.filter((o) => o.paymentMethod === 'qris' || o.paymentMethod === 'qris_demo').length || 2, color: '#F95700' },
     { name: 'Tunai', value: orders.filter((o) => o.paymentMethod === 'cash').length || 1, color: '#2C1810' },
     { name: 'Transfer / Debit', value: orders.filter((o) => o.paymentMethod === 'transfer' || o.paymentMethod === 'debit').length || 1, color: '#E6AF2E' },
   ];
