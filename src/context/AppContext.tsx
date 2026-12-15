@@ -50,6 +50,75 @@ export interface NewOrder {
   notes?: string;
 }
 
+export interface PendingCashierOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  tableNumber?: string;
+  orderType: OrderType;
+  items: CartItem[];
+  subtotal: number;
+  tax: number;
+  discount: number;
+  total: number;
+  paymentMethod: PaymentMethod;
+  paymentStatus: 'paid' | 'unpaid';
+  status: OrderStatus;
+  source: 'pos' | 'mobile';
+  notes?: string;
+  createdAt: string;
+  paymentId: string;
+  externalOrderId: string | null;
+  expiresAt: string | null;
+  remainingSeconds: number;
+}
+
+export type ConfirmCashPaymentResult =
+  | { ok: true; order: Order }
+  | { ok: false; error: string };
+
+export interface ConfirmCashPaymentDeps {
+  apiClient: typeof api;
+  inFlightIds: Set<string>;
+  onConfirmedOrder: (order: Order) => void;
+  refreshOrders: () => Promise<void>;
+  onErrorAlert?: () => void;
+}
+
+export const executeConfirmCashPayment = async (
+  { apiClient, inFlightIds, onConfirmedOrder, refreshOrders, onErrorAlert }: ConfirmCashPaymentDeps,
+  orderId: string,
+  amountPaid?: number
+): Promise<ConfirmCashPaymentResult> => {
+  if (inFlightIds.has(orderId)) {
+    return { ok: false, error: 'Konfirmasi pembayaran sedang diproses.' };
+  }
+  inFlightIds.add(orderId);
+  try {
+    const { order } = await apiClient<{ order: Order }>(
+      `/api/orders/${encodeURIComponent(orderId)}/confirm-cash-payment`,
+      {
+        method: 'POST',
+        body: amountPaid !== undefined ? { amountPaid } : {},
+      }
+    );
+    onConfirmedOrder(order);
+    try {
+      await refreshOrders();
+    } catch {
+      // Order state is already updated from the confirmation response.
+    }
+    return { ok: true, order };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Gagal mengonfirmasi pembayaran tunai.';
+    onErrorAlert?.();
+    void refreshOrders().catch(() => {});
+    return { ok: false, error: message };
+  } finally {
+    inFlightIds.delete(orderId);
+  }
+};
+
 export type StockItemInput = Pick<
   StockItem,
   'name' | 'category' | 'unit' | 'currentStock' | 'minStock' | 'costPerUnit' | 'supplier'
@@ -80,6 +149,9 @@ interface AppContextType {
 
   // Orders
   orders: Order[];
+  pendingCashierOrders: PendingCashierOrder[];
+  refreshOrders: () => Promise<void>;
+  confirmCashPayment: (orderId: string, amountPaid?: number) => Promise<ConfirmCashPaymentResult>;
   createOrder: (order: NewOrder) => Promise<Order | null>;
   updateOrderStatus: (orderId: string, newStatus: OrderStatus) => Promise<boolean>;
 
@@ -199,7 +271,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Only orders and settings still use local state. Menu and stock come from SWR below.
   const [isCoreLoading, setIsCoreLoading] = useState<boolean>(true);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [pendingCashierOrders, setPendingCashierOrders] = useState<PendingCashierOrder[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(EMPTY_SETTINGS);
+  const confirmingCashIdsRef = useRef<Set<string>>(new Set());
 
   const menuItems = loginId ? (menu.data ?? EMPTY_MENU) : EMPTY_MENU;
   const stockItems = loginId ? (stock.data ?? EMPTY_STOCK) : EMPTY_STOCK;
@@ -233,10 +307,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     let cancelled = false;
 
-    Promise.all([api<{ orders: Order[] }>('/api/orders'), api<{ settings: StoreSettings }>('/api/settings')])
-      .then(([ordersRes, settingsRes]) => {
+    Promise.all([
+      api<{ orders: Order[] }>('/api/orders'),
+      api<{ orders: PendingCashierOrder[] }>('/api/orders/cashier/pending'),
+      api<{ settings: StoreSettings }>('/api/settings'),
+    ])
+      .then(([ordersRes, pendingRes, settingsRes]) => {
         if (cancelled) return;
         setOrders(ordersRes.orders);
+        setPendingCashierOrders(pendingRes.orders);
         setSettings(settingsRes.settings);
       })
       .catch((err) => {
@@ -248,9 +327,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const refresh = setInterval(() => {
       if (document.visibilityState !== 'visible') return;
-      api<{ orders: Order[] }>('/api/orders')
-        .then((res) => {
-          if (!cancelled) setOrders(res.orders);
+      Promise.all([
+        api<{ orders: Order[] }>('/api/orders'),
+        api<{ orders: PendingCashierOrder[] }>('/api/orders/cashier/pending'),
+      ])
+        .then(([ordersRes, pendingRes]) => {
+          if (cancelled) return;
+          setOrders(ordersRes.orders);
+          setPendingCashierOrders(pendingRes.orders);
         })
         .catch(() => {
           // Background refresh; the next user action will surface any real problem.
@@ -262,6 +346,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       clearInterval(refresh);
       setIsCoreLoading(true);
       setOrders([]);
+      setPendingCashierOrders([]);
       setCart([]);
       setNotifications([]);
 
@@ -447,6 +532,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newOrder;
   };
 
+  const refreshOrders = useCallback(async () => {
+    const [ordersRes, pendingRes] = await Promise.all([
+      api<{ orders: Order[] }>('/api/orders'),
+      api<{ orders: PendingCashierOrder[] }>('/api/orders/cashier/pending'),
+    ]);
+    setOrders(ordersRes.orders);
+    setPendingCashierOrders(pendingRes.orders);
+  }, []);
+
+  const confirmCashPayment = useCallback(
+    (orderId: string, amountPaid?: number): Promise<ConfirmCashPaymentResult> =>
+      executeConfirmCashPayment(
+        {
+          apiClient: api,
+          inFlightIds: confirmingCashIdsRef.current,
+          onConfirmedOrder: (order) => {
+            setOrders((prev) => replaceById(prev, order));
+            setPendingCashierOrders((prev) => prev.filter((pending) => pending.id !== orderId));
+          },
+          refreshOrders,
+          onErrorAlert: () => playChime('alert'),
+        },
+        orderId,
+        amountPaid
+      ),
+    [refreshOrders]
+  );
+
   const updateOrderStatus = async (orderId: string, newStatus: OrderStatus) => {
     try {
       const { order } = await api<{ order: Order }>(`/api/orders/${encodeURIComponent(orderId)}`, {
@@ -457,6 +570,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (newStatus === 'cancelled') {
         // Cancelling returned the portions to the menu stock; revalidate the SWR cache.
         void menuMutate();
+        void refreshOrders().catch(() => {});
       }
       return true;
     } catch (err) {
@@ -533,6 +647,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteMenuItem,
         toggleMenuAvailability,
         orders,
+        pendingCashierOrders,
+        refreshOrders,
+        confirmCashPayment,
         createOrder,
         updateOrderStatus,
         cart,

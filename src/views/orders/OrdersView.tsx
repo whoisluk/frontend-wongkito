@@ -3,9 +3,9 @@
 import { useToast } from '@/hooks/useToast';
 import { useDebounce } from '@/hooks/useDebounce';
 import { PageJump } from '@/components/common/PageJump';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useApp } from '@/context/AppContext';
+import { ConfirmCashPaymentResult, PendingCashierOrder, useApp } from '@/context/AppContext';
 import { useAuth } from '@/context/AuthContext';
 import { formatDateTime, formatRupiah, playChime } from '@/utils/format';
 import { MenuItem, Order, OrderStatus } from '@/types';
@@ -23,7 +23,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-interface CustomOrderItem {
+export interface CustomOrderItem {
   name: string;
   notes?: string;
   qty: number;
@@ -31,9 +31,9 @@ interface CustomOrderItem {
   icon?: string;
 }
 
-type CustomOrderStatus = 'BARU' | 'DITERIMA' | 'DIPROSES' | 'SIAP DIAMBIL' | 'SELESAI' | 'BATAL';
+export type CustomOrderStatus = 'BARU' | 'DITERIMA' | 'DIPROSES' | 'SIAP DIAMBIL' | 'SELESAI' | 'BATAL';
 
-interface CustomOrder {
+export interface CustomOrder {
   id: string;
   orderNumber: string;
   customerName: string;
@@ -47,6 +47,8 @@ interface CustomOrder {
   orderTime: string;
   customerNote?: string;
   step: 1 | 2 | 3 | 4;
+  isMobileOrder: boolean;
+  isPendingCashier: boolean;
 }
 
 // Kitchen labels used on this page ↔ statuses stored on the server.
@@ -96,9 +98,13 @@ const CATEGORY_ICON: Record<MenuItem['category'], string> = {
   signature: '⭐',
 };
 
-const toCustomOrder = (order: Order): CustomOrder => {
+export const toCustomOrder = (order: Order, pendingCashier?: PendingCashierOrder): CustomOrder => {
   const status = STATUS_LABEL[order.status];
   const note = [order.tableNumber, order.notes].filter(Boolean).join(' • ');
+  const orderSource = (order as Order & { source?: 'pos' | 'mobile' }).source;
+  const isMobileOrder = (pendingCashier?.source ?? orderSource) === 'mobile';
+  const paymentMethod = PAYMENT_LABEL[order.paymentMethod];
+  const paymentStatus = order.paymentStatus === 'paid' ? 'Paid' : 'Unpaid';
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -107,34 +113,136 @@ const toCustomOrder = (order: Order): CustomOrder => {
       name: ci.menuItem.name,
       notes: ci.notes || undefined,
       qty: ci.quantity,
-      price: ci.menuItem.price * ci.quantity,
+      price: ci.menuItem.price,
       icon: CATEGORY_ICON[ci.menuItem.category],
     })),
     orderType: ORDER_TYPE_LABEL[order.orderType],
     subtotal: order.subtotal,
     total: order.total,
-    paymentMethod: PAYMENT_LABEL[order.paymentMethod],
-    paymentStatus: order.paymentStatus === 'paid' ? 'Paid' : 'Unpaid',
+    paymentMethod,
+    paymentStatus,
     status,
     orderTime: formatDateTime(order.createdAt),
     ...(note ? { customerNote: note } : {}),
     step: STEP[status],
+    isMobileOrder,
+    isPendingCashier:
+      Boolean(pendingCashier) ||
+      (paymentMethod === 'Tunai' && paymentStatus === 'Unpaid' && status !== 'BATAL' && status !== 'SELESAI'),
   };
 };
 
+export const canConfirmCashPayment = (
+  order: Pick<CustomOrder, 'paymentMethod' | 'paymentStatus' | 'status'>
+): boolean =>
+  order.paymentMethod === 'Tunai' &&
+  order.paymentStatus === 'Unpaid' &&
+  order.status !== 'BATAL' &&
+  order.status !== 'SELESAI';
+
+export const canProcessToKitchen = (order: Pick<CustomOrder, 'paymentStatus' | 'status'>): boolean =>
+  order.paymentStatus === 'Paid' && order.status !== 'BATAL' && order.status !== 'SELESAI';
+
+export interface OrdersViewContentProps {
+  orders: Order[];
+  pendingCashierOrders: PendingCashierOrder[];
+  confirmCashPayment: (orderId: string, amountPaid?: number) => Promise<ConfirmCashPaymentResult>;
+  updateOrderStatus: (orderId: string, newStatus: OrderStatus) => Promise<boolean>;
+  setActiveTab: (tab: 'pos') => void;
+  setLastCompletedOrder: (order: Order | null) => void;
+  setShowReceiptModal: (show: boolean) => void;
+  canCancel: boolean;
+  searchQuery: string;
+  setSearchQuery: (value: string) => void;
+  initialSelectedOrderId?: string | null;
+}
+
 export const OrdersView: React.FC = () => {
-  const { orders, updateOrderStatus, setActiveTab, setLastCompletedOrder, setShowReceiptModal } = useApp();
+  const {
+    orders,
+    pendingCashierOrders,
+    confirmCashPayment,
+    updateOrderStatus,
+    setActiveTab,
+    setLastCompletedOrder,
+    setShowReceiptModal,
+    globalSearch,
+    setGlobalSearch,
+  } = useApp();
   const { user } = useAuth();
-  const canCancel = user?.role === 'superadmin';
+  return (
+    <OrdersViewContent
+      orders={orders}
+      pendingCashierOrders={pendingCashierOrders}
+      confirmCashPayment={confirmCashPayment}
+      updateOrderStatus={updateOrderStatus}
+      setActiveTab={setActiveTab}
+      setLastCompletedOrder={setLastCompletedOrder}
+      setShowReceiptModal={setShowReceiptModal}
+      canCancel={user?.role === 'superadmin'}
+      searchQuery={globalSearch}
+      setSearchQuery={setGlobalSearch}
+    />
+  );
+};
 
-  const orderList = orders.map(toCustomOrder);
+export const OrdersViewContent: React.FC<OrdersViewContentProps> = ({
+  orders,
+  pendingCashierOrders,
+  confirmCashPayment,
+  updateOrderStatus,
+  setActiveTab,
+  setLastCompletedOrder,
+  setShowReceiptModal,
+  canCancel,
+  searchQuery,
+  setSearchQuery,
+  initialSelectedOrderId = null,
+}) => {
+  const pendingCashierById = new Map(pendingCashierOrders.map((p) => [p.id, p]));
+  const mergedOrders: Order[] = [
+    ...orders,
+    ...pendingCashierOrders
+      .filter((p) => !orders.some((o) => o.id === p.id))
+      .map((p) => ({
+        id: p.id,
+        orderNumber: p.orderNumber,
+        customerName: p.customerName,
+        tableNumber: p.tableNumber,
+        orderType: p.orderType,
+        items: p.items,
+        subtotal: p.subtotal,
+        tax: p.tax,
+        discount: p.discount,
+        total: p.total,
+        paymentMethod: p.paymentMethod,
+        paymentStatus: p.paymentStatus,
+        amountPaid: 0,
+        change: 0,
+        status: p.status,
+        createdAt: p.createdAt,
+        cashierName: 'Menunggu Kasir',
+        notes: p.notes,
+      })),
+  ];
+  const orderList = mergedOrders.map((order) => toCustomOrder(order, pendingCashierById.get(order.id)));
+  const pendingCashOrders = orderList.filter((ord) => canConfirmCashPayment(ord));
 
-  const { globalSearch: searchQuery, setGlobalSearch: setSearchQuery } = useApp();
   const [activeFilter, setActiveFilter] = useState<'SEMUA' | 'BARU' | 'DITERIMA' | 'DIPROSES' | 'SIAP' | 'SELESAI'>('SEMUA');
   // Keep only the id, so the detail view follows status changes and background refreshes.
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(initialSelectedOrderId);
   const selectedOrder = orderList.find((o) => o.id === selectedOrderId) ?? null;
-  const setSelectedOrder = (ord: CustomOrder | null) => setSelectedOrderId(ord?.id ?? null);
+  const [cashAmountDraft, setCashAmountDraft] = useState<string | null>(null);
+  const [confirmingOrderId, setConfirmingOrderId] = useState<string | null>(null);
+  const [cashConfirmError, setCashConfirmError] = useState<string | null>(null);
+  const confirmingCashRef = useRef(false);
+
+  const setSelectedOrder = (ord: CustomOrder | null) => {
+    setSelectedOrderId(ord?.id ?? null);
+    setCashAmountDraft(null);
+    setCashConfirmError(null);
+  };
+  const cashAmountInput = cashAmountDraft ?? (selectedOrder ? String(selectedOrder.total) : '');
   const [completedOrderModal, setCompletedOrderModal] = useState<{
     orderNumber: string;
     customerName: string;
@@ -267,6 +375,33 @@ export const OrdersView: React.FC = () => {
     if (!(await updateOrderStatus(orderId, 'cancelled'))) return;
     playChime('alert');
     showToast(`Pesanan ${orderNumberOf(orderId)} telah dibatalkan.`);
+  };
+
+  const handleConfirmCashPayment = async (order: CustomOrder) => {
+    if (!canConfirmCashPayment(order)) return;
+    if (confirmingCashRef.current || confirmingOrderId === order.id) return;
+
+    const parsedAmount = Number(cashAmountInput.trim() === '' ? order.total : cashAmountInput);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < order.total) {
+      setCashConfirmError(`Nominal uang tunai minimal ${formatRupiah(order.total)}.`);
+      return;
+    }
+
+    confirmingCashRef.current = true;
+    setConfirmingOrderId(order.id);
+    setCashConfirmError(null);
+    try {
+      const result = await confirmCashPayment(order.id, parsedAmount);
+      if (!result.ok) {
+        setCashConfirmError(result.error);
+        return;
+      }
+      playChime('success');
+      showToast(`Pembayaran tunai ${result.order.orderNumber} berhasil dikonfirmasi!`);
+    } finally {
+      confirmingCashRef.current = false;
+      setConfirmingOrderId(null);
+    }
   };
 
   const handlePrintReceipt = (ord: CustomOrder) => {
@@ -432,7 +567,9 @@ export const OrdersView: React.FC = () => {
                   </div>
 
                   <div className="text-right flex items-center gap-4">
-                    <span className="text-xs text-[#737373] font-medium">&times;{item.qty}</span>
+                    <span className="text-xs text-[#737373] font-medium">
+                      {formatRupiah(item.price)} &times; {item.qty}
+                    </span>
                     <span className="font-extrabold text-sm text-[#242424] min-w-[75px] text-right">
                       {formatRupiah(item.price * item.qty)}
                     </span>
@@ -492,7 +629,13 @@ export const OrdersView: React.FC = () => {
 
               <div className="flex justify-between py-1 border-b border-[#F1F1EF]">
                 <span className="text-[#737373]">Status bayar</span>
-                <span className="font-bold text-emerald-600">{selectedOrder.paymentStatus}</span>
+                <span
+                  className={`font-bold ${
+                    selectedOrder.paymentStatus === 'Paid' ? 'text-emerald-600' : 'text-red-600'
+                  }`}
+                >
+                  {selectedOrder.paymentStatus}
+                </span>
               </div>
 
               <div className="flex justify-between items-center pt-2">
@@ -507,22 +650,88 @@ export const OrdersView: React.FC = () => {
                 TINDAKAN
               </h3>
 
-              {/* Action 1: Tandai Siap Diambil / Selesai */}
-              {selectedOrder.status === 'DIPROSES' ? (
+              {/* Konfirmasi Pembayaran Tunai (khusus metode Tunai & status Unpaid) */}
+              {canConfirmCashPayment(selectedOrder) && (
+                <div className="p-3 bg-[#FFF7E8] border border-[#FFB21A]/50 rounded-[10px] space-y-2.5">
+                  <div className="flex items-start gap-2 text-[#9A3412]">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#F47C0B]" />
+                    <span className="font-semibold leading-snug">
+                      {selectedOrder.isMobileOrder
+                        ? 'Pesanan Mobile Tunai belum dibayar. Konfirmasi pembayaran di kasir sebelum diproses ke dapur.'
+                        : 'Pesanan Tunai belum dibayar. Konfirmasi pembayaran sebelum diproses ke dapur.'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="cash-amount-paid-input"
+                      className="block text-[11px] font-bold text-[#525252]"
+                    >
+                      Nominal Uang Diterima (Rp)
+                    </label>
+                    <input
+                      id="cash-amount-paid-input"
+                      type="number"
+                      min={selectedOrder.total}
+                      step={500}
+                      value={cashAmountInput}
+                      disabled={confirmingOrderId === selectedOrder.id}
+                      onChange={(e) => {
+                        setCashAmountDraft(e.target.value);
+                        if (cashConfirmError) setCashConfirmError(null);
+                      }}
+                      className="w-full px-3 py-2 bg-white border border-[#E5E7EB] rounded-[8px] text-xs font-bold text-[#242424] focus:outline-none focus:border-[#F47C0B] disabled:opacity-60"
+                    />
+                  </div>
+
+                  {cashConfirmError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold rounded-[8px]"
+                    >
+                      {cashConfirmError}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={confirmingOrderId === selectedOrder.id}
+                    onClick={() => handleConfirmCashPayment(selectedOrder)}
+                    className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 disabled:cursor-not-allowed text-white font-bold rounded-[8px] shadow-xs transition-colors cursor-pointer text-xs"
+                  >
+                    {confirmingOrderId === selectedOrder.id
+                      ? 'Memproses Konfirmasi...'
+                      : 'Konfirmasi Pembayaran Tunai'}
+                  </button>
+                </div>
+              )}
+
+              {!canConfirmCashPayment(selectedOrder) &&
+                selectedOrder.paymentStatus === 'Unpaid' &&
+                selectedOrder.status !== 'BATAL' &&
+                selectedOrder.status !== 'SELESAI' && (
+                  <div className="p-3 bg-stone-50 border border-stone-200 rounded-[10px] text-[11px] text-[#525252] font-medium">
+                    Pesanan belum dibayar ({selectedOrder.paymentMethod}) dan belum dapat diproses ke dapur.
+                  </div>
+                )}
+
+              {/* Action 1: Tandai Siap Diambil / Selesai (hanya setelah pembayaran Paid) */}
+              {canProcessToKitchen(selectedOrder) && selectedOrder.status === 'DIPROSES' ? (
                 <button
                   onClick={() => handleUpdateStatus(selectedOrder.id, 'SIAP DIAMBIL', 3)}
                   className="w-full py-3 wkm-gradient-bg hover:opacity-95 text-white font-bold rounded-[8px] shadow-xs cursor-pointer text-xs"
                 >
                   Tandai Siap Diambil
                 </button>
-              ) : selectedOrder.status === 'SIAP DIAMBIL' ? (
+              ) : canProcessToKitchen(selectedOrder) && selectedOrder.status === 'SIAP DIAMBIL' ? (
                 <button
                   onClick={() => handleUpdateStatus(selectedOrder.id, 'SELESAI', 4)}
                   className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-[8px] shadow-xs cursor-pointer text-xs"
                 >
                   Selesaikan Pesanan
                 </button>
-              ) : selectedOrder.status === 'BARU' || selectedOrder.status === 'DITERIMA' ? (
+              ) : canProcessToKitchen(selectedOrder) &&
+                (selectedOrder.status === 'BARU' || selectedOrder.status === 'DITERIMA') ? (
                 <button
                   onClick={() => handleUpdateStatus(selectedOrder.id, 'DIPROSES', 2)}
                   className="w-full py-3 wkm-gradient-bg hover:opacity-95 text-white font-bold rounded-[8px] shadow-xs cursor-pointer text-xs"
@@ -591,6 +800,33 @@ export const OrdersView: React.FC = () => {
         </div>
       )}
 
+      {pendingCashOrders.length > 0 && (
+        <div className="p-4 bg-[#FFF7E8] border border-[#FFB21A]/60 rounded-[14px] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-[#9A3412]">
+              <AlertCircle className="w-4 h-4 text-[#F47C0B] shrink-0" />
+              <span>
+                {pendingCashOrders.length} Pesanan Tunai Belum Dibayar Menunggu Konfirmasi Kasir
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {pendingCashOrders.slice(0, 5).map((pending) => (
+              <button
+                key={pending.id}
+                type="button"
+                onClick={() => setSelectedOrder(pending)}
+                className="px-3 py-1.5 bg-white hover:bg-[#FFFBEB] border border-[#FFB21A]/60 rounded-[8px] text-[11px] font-bold text-[#242424] flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <span className="font-mono text-[#F47C0B]">{pending.orderNumber}</span>
+                <span>{pending.customerName}</span>
+                <span className="text-[#737373]">• {formatRupiah(pending.total)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Controls Bar: Search Input (Left) + Filter Tabs (Right) matching photo 1 */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Search Input */}
@@ -653,7 +889,14 @@ export const OrdersView: React.FC = () => {
                 <tr key={ord.id} className="hover:bg-[#FAFAF9] transition-colors">
                   {/* ORDER ID */}
                   <td className="py-3.5 px-4 font-mono font-bold text-[#242424]">
-                    {ord.orderNumber}
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span>{ord.orderNumber}</span>
+                      {ord.isMobileOrder && (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-sans font-extrabold bg-orange-50 text-[#F47C0B] border border-orange-200 uppercase">
+                          MOBILE
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   {/* CUSTOMER */}

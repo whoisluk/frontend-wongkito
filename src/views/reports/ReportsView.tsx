@@ -48,7 +48,7 @@ const PAYMENT_LABEL: Record<Order['paymentMethod'], string> = {
 };
 
 // History shows finished orders only; active ones live on the Pesanan page.
-const toHistoryOrder = (order: Order): HistoryOrder => ({
+export const toHistoryOrder = (order: Order): HistoryOrder => ({
   id: order.id,
   orderNumber: order.orderNumber,
   customerName: order.customerName,
@@ -57,9 +57,130 @@ const toHistoryOrder = (order: Order): HistoryOrder => ({
   tanggalWaktu: formatDateTime(order.createdAt),
   status: order.status === 'completed' ? 'Selesai' : 'Dibatalkan',
   paymentMethod: PAYMENT_LABEL[order.paymentMethod],
-  items: order.items.map((ci) => ({ name: ci.menuItem.name, qty: ci.quantity, price: ci.menuItem.price * ci.quantity })),
+  items: order.items.map((ci) => ({ name: ci.menuItem.name, qty: ci.quantity, price: ci.menuItem.price })),
   ...(order.notes ? { notes: order.notes } : {}),
 });
+
+export interface HistoryOrderDetailModalProps {
+  order: HistoryOrder;
+  onPrintReceipt: (order: HistoryOrder) => void;
+  onClose: () => void;
+}
+
+export const HistoryOrderDetailModal: React.FC<HistoryOrderDetailModalProps> = ({
+  order,
+  onPrintReceipt,
+  onClose,
+}) => (
+  <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div className="bg-white rounded-[16px] max-w-md w-full p-5 md:p-6 shadow-xl border border-[#E5E7EB] space-y-4">
+      {/* Modal Header */}
+      <div className="flex items-center justify-between pb-3 border-b border-[#F1F1EF]">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="text-base font-black text-[#242424]">
+              Detail Pesanan #{order.orderNumber}
+            </span>
+            {order.status === 'Selesai' ? (
+              <span className="border border-emerald-300 bg-emerald-50 text-emerald-600 text-[10px] font-bold px-2 py-0.5 rounded-[4px]">
+                Selesai
+              </span>
+            ) : (
+              <span className="border border-red-300 bg-red-50 text-red-600 text-[10px] font-bold px-2 py-0.5 rounded-[4px]">
+                Dibatalkan
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] text-[#737373] mt-0.5 flex items-center gap-1">
+            <Clock className="w-3 h-3" />
+            {order.tanggalWaktu}
+          </p>
+        </div>
+
+        <button
+          onClick={onClose}
+          className="p-1.5 rounded-full hover:bg-stone-100 text-[#737373] transition-colors cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Customer & Payment Meta */}
+      <div className="grid grid-cols-2 gap-3 p-3 bg-stone-50 rounded-[8px] text-xs border border-[#E5E7EB]">
+        <div>
+          <span className="text-[10px] text-[#737373] block">Nama Pelanggan:</span>
+          <span className="font-bold text-[#242424] flex items-center gap-1 mt-0.5">
+            <User className="w-3.5 h-3.5 text-[#F47C0B]" />
+            {order.customerName}
+          </span>
+        </div>
+        <div>
+          <span className="text-[10px] text-[#737373] block">Metode Pembayaran:</span>
+          <span className="font-bold text-[#242424] mt-0.5 block uppercase">
+            {order.paymentMethod}
+          </span>
+        </div>
+      </div>
+
+      {/* Itemized List */}
+      <div className="space-y-2">
+        <span className="text-xs font-bold text-[#242424] flex items-center gap-1.5">
+          <ShoppingBag className="w-3.5 h-3.5 text-[#737373]" />
+          Rincian Item ({order.totalItem} Item):
+        </span>
+        <div className="border border-[#E5E7EB] rounded-[8px] p-3 space-y-2 max-h-48 overflow-y-auto">
+          {order.items.map((item, idx) => (
+            <div key={idx} className="flex justify-between text-xs gap-2">
+              <span className="text-[#525252]">
+                {item.qty}x {item.name}{' '}
+                <span className="text-[10px] text-[#737373]">
+                  (@ {formatRupiah(item.price).replace(',00', '')})
+                </span>
+              </span>
+              <span className="font-semibold text-[#242424] shrink-0">
+                {formatRupiah(item.price * item.qty).replace(',00', '')}
+              </span>
+            </div>
+          ))}
+
+          {order.notes && (
+            <div className="pt-2 border-t border-[#F1F1EF] text-[11px] text-red-500 italic">
+              Catatan: {order.notes}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Total */}
+      <div className="flex justify-between items-center pt-2 border-t border-[#F1F1EF]">
+        <span className="text-xs font-bold text-[#525252]">Total Tagihan:</span>
+        <span className="text-base font-black text-[#F47C0B]">
+          {formatRupiah(order.totalBayar).replace(',00', '')}
+        </span>
+      </div>
+
+      {/* Action Buttons */}
+      <div className="flex items-center gap-2 pt-2">
+        <button
+          onClick={() => {
+            onPrintReceipt(order);
+            onClose();
+          }}
+          className="flex-1 py-2 bg-[#1C1C1E] hover:bg-black text-white text-xs font-bold rounded-[8px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+        >
+          <Printer className="w-3.5 h-3.5" />
+          <span>Cetak Ulang Struk</span>
+        </button>
+        <button
+          onClick={onClose}
+          className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-[#525252] text-xs font-bold rounded-[8px] transition-colors cursor-pointer"
+        >
+          Tutup
+        </button>
+      </div>
+    </div>
+  </div>
+);
 
 // Shows up to 7 page buttons; long lists collapse to 1 … 4 5 6 … 20.
 const pageButtons = (current: number, total: number): (number | 'gap-left' | 'gap-right')[] => {
@@ -303,111 +424,11 @@ export const ReportsView: React.FC<{ history: OrderHistoryPage; query: string }>
 
       {/* ORDER DETAIL MODAL */}
       {mounted && selectedOrder && createPortal(
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-fade-in">
-          <div className="bg-white rounded-[16px] max-w-md w-full p-5 md:p-6 shadow-xl border border-[#E5E7EB] space-y-4">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#F1F1EF]">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-base font-black text-[#242424]">
-                    Detail Pesanan #{selectedOrder.orderNumber}
-                  </span>
-                  {selectedOrder.status === 'Selesai' ? (
-                    <span className="border border-emerald-300 bg-emerald-50 text-emerald-600 text-[10px] font-bold px-2 py-0.5 rounded-[4px]">
-                      Selesai
-                    </span>
-                  ) : (
-                    <span className="border border-red-300 bg-red-50 text-red-600 text-[10px] font-bold px-2 py-0.5 rounded-[4px]">
-                      Dibatalkan
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-[#737373] mt-0.5 flex items-center gap-1">
-                  <Clock className="w-3 h-3" />
-                  {selectedOrder.tanggalWaktu}
-                </p>
-              </div>
-
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="p-1.5 rounded-full hover:bg-stone-100 text-[#737373] transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Customer & Payment Meta */}
-            <div className="grid grid-cols-2 gap-3 p-3 bg-stone-50 rounded-[8px] text-xs border border-[#E5E7EB]">
-              <div>
-                <span className="text-[10px] text-[#737373] block">Nama Pelanggan:</span>
-                <span className="font-bold text-[#242424] flex items-center gap-1 mt-0.5">
-                  <User className="w-3.5 h-3.5 text-[#F47C0B]" />
-                  {selectedOrder.customerName}
-                </span>
-              </div>
-              <div>
-                <span className="text-[10px] text-[#737373] block">Metode Pembayaran:</span>
-                <span className="font-bold text-[#242424] mt-0.5 block uppercase">
-                  {selectedOrder.paymentMethod}
-                </span>
-              </div>
-            </div>
-
-            {/* Itemized List */}
-            <div className="space-y-2">
-              <span className="text-xs font-bold text-[#242424] flex items-center gap-1.5">
-                <ShoppingBag className="w-3.5 h-3.5 text-[#737373]" />
-                Rincian Item ({selectedOrder.totalItem} Item):
-              </span>
-              <div className="border border-[#E5E7EB] rounded-[8px] p-3 space-y-2 max-h-48 overflow-y-auto">
-                {selectedOrder.items.map((item, idx) => (
-                  <div key={idx} className="flex justify-between text-xs">
-                    <span className="text-[#525252]">
-                      {item.qty}x {item.name}
-                    </span>
-                    <span className="font-semibold text-[#242424]">
-                      {formatRupiah(item.price * item.qty).replace(',00', '')}
-                    </span>
-                  </div>
-                ))}
-
-                {selectedOrder.notes && (
-                  <div className="pt-2 border-t border-[#F1F1EF] text-[11px] text-red-500 italic">
-                    Catatan: {selectedOrder.notes}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Total */}
-            <div className="flex justify-between items-center pt-2 border-t border-[#F1F1EF]">
-              <span className="text-xs font-bold text-[#525252]">Total Tagihan:</span>
-              <span className="text-base font-black text-[#F47C0B]">
-                {formatRupiah(selectedOrder.totalBayar).replace(',00', '')}
-              </span>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center gap-2 pt-2">
-              <button
-                onClick={() => {
-                  handlePrintReceipt(selectedOrder);
-                  setSelectedOrder(null);
-                }}
-                className="flex-1 py-2 bg-[#1C1C1E] hover:bg-black text-white text-xs font-bold rounded-[8px] flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Cetak Ulang Struk</span>
-              </button>
-              <button
-                onClick={() => setSelectedOrder(null)}
-                className="px-4 py-2 bg-stone-100 hover:bg-stone-200 text-[#525252] text-xs font-bold rounded-[8px] transition-colors cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>,
+        <HistoryOrderDetailModal
+          order={selectedOrder}
+          onPrintReceipt={handlePrintReceipt}
+          onClose={() => setSelectedOrder(null)}
+        />,
         document.body
       )}
     </div>
