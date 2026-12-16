@@ -41,6 +41,8 @@ export interface CustomOrder {
   orderType: 'TAKE AWAY' | 'DINE-IN' | 'DELIVERY';
   total: number;
   subtotal: number;
+  tax: number;
+  discount: number;
   paymentMethod: 'QRIS' | 'QRIS Demo' | 'Tunai' | 'Transfer' | 'Debit';
   paymentStatus: 'Paid' | 'Unpaid';
   status: CustomOrderStatus;
@@ -118,6 +120,8 @@ export const toCustomOrder = (order: Order, pendingCashier?: PendingCashierOrder
     })),
     orderType: ORDER_TYPE_LABEL[order.orderType],
     subtotal: order.subtotal,
+    tax: order.tax ?? 0,
+    discount: order.discount ?? 0,
     total: order.total,
     paymentMethod,
     paymentStatus,
@@ -621,6 +625,20 @@ export const OrdersViewContent: React.FC<OrdersViewContentProps> = ({
                 <span className="text-[#737373]">Subtotal</span>
                 <span className="font-bold text-[#242424]">{formatRupiah(selectedOrder.subtotal)}</span>
               </div>
+
+              {selectedOrder.discount > 0 && (
+                <div className="flex justify-between py-1 border-b border-[#F1F1EF]">
+                  <span className="text-[#737373]">Diskon</span>
+                  <span className="font-bold text-emerald-600">-{formatRupiah(selectedOrder.discount)}</span>
+                </div>
+              )}
+
+              {selectedOrder.tax > 0 && (
+                <div className="flex justify-between py-1 border-b border-[#F1F1EF]">
+                  <span className="text-[#737373]">Pajak</span>
+                  <span className="font-bold text-[#242424]">{formatRupiah(selectedOrder.tax)}</span>
+                </div>
+              )}
 
               <div className="flex justify-between py-1 border-b border-[#F1F1EF]">
                 <span className="text-[#737373]">Metode</span>

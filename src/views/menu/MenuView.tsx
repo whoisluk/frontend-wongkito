@@ -172,13 +172,17 @@ export const MenuView: React.FC = () => {
                   {item.category}
                 </span>
 
-                {item.isAvailable ? (
-                  <span className="px-2.5 py-0.5 rounded-[20px] text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200">
-                    TERSEDIA
-                  </span>
-                ) : (
+                {!item.isAvailable ? (
                   <span className="px-2.5 py-0.5 rounded-[20px] text-[10px] font-bold text-red-600 bg-red-50 border border-red-200">
                     NONAKTIF
+                  </span>
+                ) : item.stock <= 0 ? (
+                  <span className="px-2.5 py-0.5 rounded-[20px] text-[10px] font-bold text-red-600 bg-red-50 border border-red-200">
+                    STOK HABIS
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-0.5 rounded-[20px] text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200">
+                    TERSEDIA
                   </span>
                 )}
               </div>
@@ -210,6 +214,13 @@ export const MenuView: React.FC = () => {
               <div>
                 <span className="text-[10px] text-[#737373] block">Harga</span>
                 <span className="text-sm font-black text-[#242424]">{formatRupiah(item.price)}</span>
+                <span
+                  className={`text-[11px] font-semibold block mt-0.5 ${
+                    item.stock <= 0 ? 'text-red-600' : 'text-[#525252]'
+                  }`}
+                >
+                  Stok: {item.stock} porsi
+                </span>
               </div>
 
               {/* Action Buttons for Owner */}
